@@ -237,8 +237,12 @@ namespace Avalonia.Win32
                     break;
 
                 case WindowsMessage.WM_SYSCOMMAND:
-                    // Disable system handling of Alt/F10 menu keys.
-                    if ((SysCommands)wParam == SysCommands.SC_KEYMENU && HighWord(ToInt32(lParam)) <= 0)
+                    // Disable system handling of bare Alt/F10 menu activation,
+                    // but allow Alt+Space to fall through to DefWindowProc so the
+                    // native system menu can open on decorated windows.
+                    if (((SysCommands)(ToInt32(wParam) & 0xFFF0)) == SysCommands.SC_KEYMENU &&
+                        HighWord(ToInt32(lParam)) <= 0 &&
+                        LowWord(ToInt32(lParam)) == 0)
                         return IntPtr.Zero;
                     break;
 
@@ -1385,6 +1389,8 @@ namespace Avalonia.Win32
         }
 
         private static int HighWord(int param) => param >> 16;
+
+        private static int LowWord(int param) => param & 0xffff;
 
         private Point DipFromLParam(IntPtr lParam)
         {

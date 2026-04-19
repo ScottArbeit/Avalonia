@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using Avalonia.Controls;
 using Avalonia.Controls.Chrome;
@@ -18,7 +19,7 @@ public abstract class StandardWindowTests : IDisposable
 
     private Window? _window;
 
-    private Window Window
+    protected Window Window
     {
         get
         {
@@ -34,7 +35,7 @@ public abstract class StandardWindowTests : IDisposable
     public static MatrixTheoryData<bool, WindowState> States
         => new([true, false], Enum.GetValues<WindowState>());
 
-    private async Task InitWindowAsync(WindowState state, bool canResize)
+    protected async Task InitWindowAsync(WindowState state, bool canResize)
     {
         Assert.Null(_window);
 
@@ -113,6 +114,63 @@ public abstract class StandardWindowTests : IDisposable
 
         protected override bool HasCaption
             => true;
+
+        [Fact]
+        public async Task Alt_Space_Should_Open_The_Native_System_Menu()
+        {
+            await InitWindowAsync(WindowState.Normal, canResize: true);
+
+            Window.Activate();
+
+            var platformHandle = Window.TryGetPlatformHandle();
+            Assert.NotNull(platformHandle);
+
+            var hwnd = platformHandle.Handle;
+            var threadId = UnmanagedMethods.GetWindowThreadProcessId(hwnd, out _);
+            Assert.NotEqual<uint>(0, threadId);
+
+            Assert.True(UnmanagedMethods.PostMessage(hwnd, UnmanagedMethods.WM_SYSCOMMAND,
+                (IntPtr)UnmanagedMethods.SC_KEYMENU, (IntPtr)' '));
+
+            var opened = await WaitForMenuModeAsync(threadId, hwnd, expected: true);
+
+            try
+            {
+                Assert.True(opened, "Expected the window system menu to enter menu mode after Alt+Space.");
+            }
+            finally
+            {
+                UnmanagedMethods.PostMessage(hwnd, UnmanagedMethods.WM_CANCELMODE, IntPtr.Zero, IntPtr.Zero);
+                await WaitForMenuModeAsync(threadId, hwnd, expected: false);
+            }
+        }
+
+        private static async Task<bool> WaitForMenuModeAsync(uint threadId, IntPtr hwnd, bool expected)
+        {
+            for (var i = 0; i < 20; ++i)
+            {
+                var info = new UnmanagedMethods.GUITHREADINFO
+                {
+                    cbSize = (uint)Marshal.SizeOf<UnmanagedMethods.GUITHREADINFO>()
+                };
+
+                if (UnmanagedMethods.GetGUIThreadInfo(threadId, ref info))
+                {
+                    var inMenuMode =
+                        (info.flags & UnmanagedMethods.GuiThreadInfoFlags.GUI_INMENUMODE) != 0 &&
+                        info.hwndMenuOwner == hwnd;
+
+                    if (inMenuMode == expected)
+                    {
+                        return true;
+                    }
+                }
+
+                await Task.Delay(50);
+            }
+
+            return false;
+        }
     }
 
     public sealed class DecorationsBorderOnly : StandardWindowTests
